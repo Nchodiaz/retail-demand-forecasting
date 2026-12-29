@@ -1,94 +1,64 @@
 # Retail Demand Forecasting
 
-An end-to-end data analysis case study that predicts monthly product demand for each shop-item pair using the Kaggle **Predict Future Sales** dataset.
+How much sales history should a retailer use to decide which shop–item pairs to forecast next month?
+
+**Six months of recent activity gave the lowest Random Forest error in each of six monthly backtests.** Across all previously observed pairs, the model reduced pooled RMSE by **22.8%** versus repeating last month’s sales. The six-month rule covered **75.4% of observed units** after clipping.
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![pandas](https://img.shields.io/badge/pandas-data%20wrangling-150458?logo=pandas)
 ![scikit-learn](https://img.shields.io/badge/scikit--learn-modeling-F7931E?logo=scikitlearn&logoColor=white)
 
-## Business question
+## Choosing the activity window
 
-Can recent sales history, product category and shop-level behavior provide a useful monthly demand forecast for inventory planning?
+A longer window adds many pairs with zero sales. To compare the five rules fairly, I scored them on the same **2,424,981 shop–item–month observations** from May through October 2015. Each rule predicts zero for previously seen pairs outside its window. The naive method forecasts the previous calendar month's sales and scores **0.64954 RMSE** on this common set. Lower is better.
 
-## What I built
+| Recent activity | Rows forecast by the model | Unit coverage | Linear regression RMSE | Random Forest RMSE |
+|---|---:|---:|---:|---:|
+| 1 month | 193,695 | 52.7% | 0.58123 | 0.51115 |
+| 3 months | 409,920 | 68.7% | 0.58290 | 0.50226 |
+| **6 months** | **664,576** | **75.4%** | **0.58951** | **0.50148** |
+| 12 months | 1,084,328 | 79.3% | 0.60574 | 0.50220 |
+| All prior months | 2,424,981 | 81.0% | 0.60755 | 0.50203 |
 
-- cleaned and aggregated daily transactions into monthly demand;
-- created historical demand lags at 1, 2, 3, 6 and 12 prior observed shop-item records;
-- added lagged product, category, shop and shop-category averages;
-- used a temporal holdout instead of a random train/test split;
-- compared a linear baseline with a Random Forest model;
-- generated model diagnostics and a feature-importance view.
+The six-month model used 72.6% fewer forecasts than the full-history model. Its RMSE advantage over that model was only **0.11%**. The comparison supports a practical default for this dataset. The same six months were used to select and assess the window, so a later period would be needed to evaluate that choice independently.
 
-## Recorded exploratory result
+On the **664,576 rows selected by the six-month rule alone**, Random Forest scored 0.9278 versus 1.2177 for the naive forecast, a 23.8% reduction. This narrower comparison excludes returning pairs that the rule missed.
 
-| Model | Validation RMSE |
-|---|---:|
-| Linear regression | 2.4250 |
-| Random Forest | **2.0710** |
+[Monthly scores and coverage](benchmarks/rolling-origin.tsv) · [Experiment design, data provenance and historical benchmark](benchmarks/README.md)
 
-The recorded Random Forest RMSE was **14.6%** lower than the linear baseline on month 33. This is a historical, exploratory result on observed shop-item combinations, not a validated production forecast. The original Kaggle files are not included; the December 2026 review inspected the code and charts but did not rerun this benchmark.
+## How the backtest works
 
-![Predictions versus actual values](assets/predictions-vs-actual.png)
+1. Remove duplicate transactions and sum net units by calendar month, shop and item.
+2. Before each month, select pairs with at least one transaction in the preceding six months. Apply the same rule to every training month. An eligible pair without a transaction in the target month gets zero sales.
+3. Build lags at exactly 1, 2, 3, 6 and 12 calendar months. If January had five units and February had no transaction for the pair, March's first two lags are zero and five. Add previous-month averages by item, category, shop and shop–category.
+4. Refit linear regression and Random Forest from January 2014 through the month before each forecast. Training expands at every step. The activity window controls eligibility, while older transactions remain available for training and lags.
+5. Clip forecasts and monthly targets to 0–20 units. Pool squared errors across rows before taking the square root.
 
-![Random Forest feature importance](assets/feature-importance.png)
+## Cold start and inventory limits
 
-## Reproduce the analysis
+**19.0% of observed units came from shop–item pairs with no prior transaction together.** They count towards total units in the coverage calculation. Without an advance assortment list they cannot be identified as scoring rows at forecast time. A new combination may involve a product already sold elsewhere.
 
-1. Download the competition files from [Kaggle - Predict Future Sales](https://www.kaggle.com/c/competitive-data-science-predict-future-sales/data).
-2. Place `sales_train.csv` and `items.csv` in the repository root.
-3. Create a virtual environment and install the dependencies:
+The case study measures recorded sales. Stock-outs, promotions and planned launches are unavailable. For inventory decisions, the next step would be to use each shop’s planned assortment and test a separate forecast for first-time pairs.
 
-   ```bash
-   python -m pip install -r requirements.txt
-   ```
+## Reproduce
 
-4. Run:
-
-   ```bash
-   python analysis.py
-   ```
-
-The raw competition data is intentionally excluded from Git because of its size and licensing. Generated charts and the analysis script are included.
-
-## Reproducibility checks
-
-A synthetic end-to-end smoke test exercises sparse transactions, missing prices, feature generation, temporal splitting, model fitting, chart output and report parameter consistency. It passed on Python 3.12 with pandas 2.2.3 and 3.1.2 (scikit-learn 1.8.0). Run without the Kaggle files:
+Use Python 3.11+ in a virtual environment. Put `sales_train.csv` and `items.csv` from [Predict Future Sales](https://www.kaggle.com/competitions/competitive-data-science-predict-future-sales/data) beside `analysis.py`, or supply their directory with `--data-dir`. Raw files and local outputs are ignored by Git.
 
 ```bash
+python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
+python analysis.py
 ```
 
-This test verifies execution, not the historical benchmark; that comparison remains exploratory until rerun with a calendar-aligned eligible scoring grid.
+The default run writes monthly scores, pooled metrics, a Spanish-language report and final-month plots to `resultados/`. Tests use synthetic fixtures and check the recorded monthly aggregates. They require no competition files.
 
-## Analytical limitations
+To train all five alternatives with scikit-learn, run the following command. This fits 30 forests, with up to 7.2 million training rows per fit.
 
-- The lag implementation shifts observed shop-item rows; when months are missing, a one-record lag is not necessarily a one-calendar-month lag. A calendar-aligned grid or keyed month joins are needed before interpreting the lag labels as calendar periods.
-- The target and predictions were clipped to 0–20 units, so the recorded RMSE describes that restricted target, not unconstrained demand.
-
-- The evaluation covers shop-item combinations observed in the source transactions; a production inventory forecast should construct the complete scoring grid.
-- Product and shop IDs are treated as numeric inputs. A stronger version would use suitable encodings or native categorical models.
-- One temporal holdout is useful for a case study, but rolling backtests would provide a more reliable estimate of generalization.
-- Promotions, stock-outs and other exogenous drivers are not present in the dataset.
-
-## Next steps
-
-- construct a complete month/shop/item scoring grid and use calendar-aligned lags;
-- add rolling-origin validation and a simple naive last-month baseline;
-- compare LightGBM/CatBoost with the baseline models;
-- add price momentum and revenue features;
-- package feature generation as a tested pipeline.
-
-## Repository structure
-
-```text
-.
-|-- analysis.py
-|-- assets/
-|   |-- feature-importance.png
-|   `-- predictions-vs-actual.png
-|-- requirements.txt
-`-- README.md
+```bash
+python analysis.py --sensitivity --output-dir resultados/comparison
 ```
+
+Each window has a separate folder. The combined table is `resultados/comparison/sensitivity.csv`. The [benchmark notes](benchmarks/README.md) describe the accelerated implementation used for the recorded comparison and the independent checks against scikit-learn.
 
 ## Author
 
