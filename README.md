@@ -13,20 +13,20 @@ Can recent sales history, product category and shop-level behavior provide a use
 ## What I built
 
 - cleaned and aggregated daily transactions into monthly demand;
-- created lag features at 1, 2, 3, 6 and 12 months;
+- created historical demand lags at 1, 2, 3, 6 and 12 prior observed shop-item records;
 - added lagged product, category, shop and shop-category averages;
 - used a temporal holdout instead of a random train/test split;
 - compared a linear baseline with a Random Forest model;
 - generated model diagnostics and a feature-importance view.
 
-## Recorded result
+## Recorded exploratory result
 
 | Model | Validation RMSE |
 |---|---:|
 | Linear regression | 2.4250 |
 | Random Forest | **2.0710** |
 
-The Random Forest improved RMSE by **14.6%** versus the linear baseline on month 33. Recent lagged demand was the strongest source of predictive signal.
+The recorded Random Forest RMSE was **14.6%** lower than the linear baseline on month 33. This is a historical, exploratory result on observed shop-item combinations, not a validated production forecast. The original Kaggle files are not included; the December 2026 review inspected the code and charts but did not rerun this benchmark.
 
 ![Predictions versus actual values](assets/predictions-vs-actual.png)
 
@@ -52,6 +52,9 @@ The raw competition data is intentionally excluded from Git because of its size 
 
 ## Analytical limitations
 
+- The lag implementation shifts observed shop-item rows; when months are missing, a one-record lag is not necessarily a one-calendar-month lag. A calendar-aligned grid or keyed month joins are needed before interpreting the lag labels as calendar periods.
+- The target and predictions were clipped to 0–20 units, so the recorded RMSE describes that restricted target, not unconstrained demand.
+
 - The evaluation covers shop-item combinations observed in the source transactions; a production inventory forecast should construct the complete scoring grid.
 - Product and shop IDs are treated as numeric inputs. A stronger version would use suitable encodings or native categorical models.
 - One temporal holdout is useful for a case study, but rolling backtests would provide a more reliable estimate of generalization.
@@ -59,7 +62,8 @@ The raw competition data is intentionally excluded from Git because of its size 
 
 ## Next steps
 
-- add rolling-origin validation;
+- construct a complete month/shop/item scoring grid and use calendar-aligned lags;
+- add rolling-origin validation and a simple naive last-month baseline;
 - compare LightGBM/CatBoost with the baseline models;
 - add price momentum and revenue features;
 - package feature generation as a tested pipeline.
@@ -75,3 +79,9 @@ The raw competition data is intentionally excluded from Git because of its size 
 |-- requirements.txt
 `-- README.md
 ```
+
+## Author
+
+**Ignacio Díaz Guidet** — Junior Data Analyst · Python · SQL · forecasting
+
+[LinkedIn](https://www.linkedin.com/in/nachodiazg/) · [Portfolio](https://github.com/Nchodiaz)
