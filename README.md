@@ -50,6 +50,16 @@ The recorded Random Forest RMSE was **14.6%** lower than the linear baseline on 
 
 The raw competition data is intentionally excluded from Git because of its size and licensing. Generated charts and the analysis script are included.
 
+## Reproducibility checks
+
+A synthetic end-to-end smoke test exercises sparse transactions, missing prices, feature generation, temporal splitting, model fitting, chart output and report parameter consistency. It passed on Python 3.12 with pandas 2.2.3 and 3.1.2 (scikit-learn 1.8.0). Run without the Kaggle files:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+This test verifies execution, not the historical benchmark; that comparison remains exploratory until rerun with a calendar-aligned eligible scoring grid.
+
 ## Analytical limitations
 
 - The lag implementation shifts observed shop-item rows; when months are missing, a one-record lag is not necessarily a one-calendar-month lag. A calendar-aligned grid or keyed month joins are needed before interpreting the lag labels as calendar periods.
@@ -82,6 +92,6 @@ The raw competition data is intentionally excluded from Git because of its size 
 
 ## Author
 
-**Ignacio Díaz Guidet** — Junior Data Analyst · Python · SQL · forecasting
+**Ignacio Díaz Guidet** — Data Analyst · Python · SQL · forecasting
 
 [LinkedIn](https://www.linkedin.com/in/nachodiazg/) · [Portfolio](https://github.com/Nchodiaz)

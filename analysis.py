@@ -1,7 +1,6 @@
 import logging
 import pathlib
 import sys
-import warnings
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -14,7 +13,6 @@ from sklearn.metrics import mean_squared_error
 
 # 1. Configuración Inicial
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
-warnings.filterwarnings("ignore")
 
 BASE_DIR = pathlib.Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR  # Source CSV files are expected beside this script.
@@ -121,14 +119,14 @@ def preprocesar_datos(df: pd.DataFrame) -> pd.DataFrame:
         )
         # Calcular mediana por item_id y mapear
         median_prices = df.groupby("item_id")["item_price"].transform("median")
-        df["item_price"].fillna(median_prices, inplace=True)
+        df["item_price"] = df["item_price"].fillna(median_prices)
         # Si aún quedan NaNs (items sin precio en todo el dataset), rellenar con mediana global
         if df["item_price"].isnull().any():
             global_median = df["item_price"].median()
             logging.warning(
                 f"Aún quedan NaNs en 'item_price'. Rellenando con la mediana global: {global_median}"
             )
-            df["item_price"].fillna(global_median, inplace=True)
+            df["item_price"] = df["item_price"].fillna(global_median)
 
     # Verificar otros NaNs
     if df.isnull().sum().sum() > 0:
@@ -165,7 +163,7 @@ def preprocesar_datos(df: pd.DataFrame) -> pd.DataFrame:
     return df_monthly
 
 
-def generar_features(df_monthly: pd.DataFrame) -> pd.DataFrame:
+def generar_features(df_monthly: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     """
     Genera características de lag, agregadas y temporales. Rellena NaNs y clippea el target.
 
@@ -261,7 +259,7 @@ def generar_features(df_monthly: pd.DataFrame) -> pd.DataFrame:
     ]
     for col in feature_cols_generated:
         if col in df_final.columns:  # Verificar si la columna existe (por si acaso)
-            df_final[col].fillna(0, inplace=True)
+            df_final[col] = df_final[col].fillna(0)
         else:
             logging.warning(f"La columna generada {col} no se encontró para rellenar NaNs.")
 
@@ -326,13 +324,16 @@ def dividir_datos(
         f"Dimensiones: X_train={X_train.shape}, y_train={y_train.shape}, X_valid={X_valid.shape}, y_valid={y_valid.shape}"
     )
 
-    # Verificar si hay NaNs en los conjuntos finales (no debería haber si el rellenado fue correcto)
-    if X_train.isnull().sum().sum() > 0 or X_valid.isnull().sum().sum() > 0:
-        logging.warning(
-            "Se encontraron NaNs en los conjuntos de entrenamiento/validación después de la división."
-        )
-        logging.warning(f"NaNs en X_train:\n{X_train.isnull().sum()[X_train.isnull().sum() > 0]}")
-        logging.warning(f"NaNs en X_valid:\n{X_valid.isnull().sum()[X_valid.isnull().sum() > 0]}")
+    # Reject unexpected missing or infinite inputs before the estimators run.
+    for name, features, target in (("train", X_train, y_train), ("validation", X_valid, y_valid)):
+        if features.empty or target.empty:
+            raise ValueError(f"{name}: no rows in the selected time window")
+        invalid = ~np.isfinite(features.to_numpy(dtype=float, na_value=np.nan))
+        if invalid.any():
+            bad_cols = features.columns[invalid.any(axis=0)].tolist()
+            raise ValueError(f"{name}: non-finite feature values in {bad_cols}")
+        if not np.isfinite(target.to_numpy(dtype=float, na_value=np.nan)).all():
+            raise ValueError(f"{name}: non-finite target values")
 
     return X_train, y_train, X_valid, y_valid
 
@@ -473,6 +474,7 @@ def generar_informe(
     best_model_name: str,
     feature_cols: list[str],
     results_path: pathlib.Path,
+    models: dict[str, Any],
 ):
     """
     Genera un informe en Markdown resumiendo el proceso y los resultados.
@@ -482,6 +484,7 @@ def generar_informe(
         best_model_name: Nombre del mejor modelo.
         feature_cols: Lista de features utilizadas.
         results_path: Ruta para guardar el informe.
+        models: Estimadores ajustados, para documentar sus hiperparámetros reales.
     """
     logging.info("Generando informe en Markdown...")
     report_path = results_path / "informe_prediccion_ventas.md"
@@ -515,7 +518,7 @@ def generar_informe(
             f.write(
                 "3.  **Ingeniería de Features:** Se crearon características para capturar dependencias temporales y patrones:\n"
             )
-            f.write("    *   **Lags:** Ventas pasadas del mismo producto/tienda.\n")
+            f.write("    *   **Lags:** Filas históricas observadas del mismo producto/tienda (no necesariamente meses calendario consecutivos).\n")
             f.write(
                 "    *   **Agregados:** Promedios históricos de ventas (por item, categoría, tienda, etc.) con lag.\n"
             )
@@ -545,10 +548,14 @@ def generar_informe(
             # f.write("Lista completa de features usadas:\n")
             # f.write("```\n" + "\n".join(feature_cols) + "\n```\n\n")
 
+            f.write("## Alcance de la evaluación\n")
+            f.write("Evaluación exploratoria limitada a pares tienda-artículo observados en el periodo de validación; no representa una cuadrícula de inventario predefinida.\n\n")
             f.write("## Modelos Entrenados\n")
             f.write("- **LinearRegression:** Modelo lineal simple.\n")
+            rf_params = models["random_forest"].get_params()
             f.write(
-                "- **RandomForestRegressor:** Modelo de ensamblado basado en árboles (n_estimators=100, max_depth=10).\n\n"
+                f"- **RandomForestRegressor:** Modelo de ensamblado basado en árboles "
+                f"(n_estimators={rf_params['n_estimators']}, max_depth={rf_params['max_depth']}).\n\n"
             )
 
             f.write("## Resultados de Evaluación (RMSE en Validación)\n")
@@ -607,7 +614,7 @@ def main():
     rmse_results, best_model_name = evaluar_modelos(
         models, X_valid, y_valid, RESULTS_DIR, feature_cols
     )
-    generar_informe(rmse_results, best_model_name, feature_cols, RESULTS_DIR)
+    generar_informe(rmse_results, best_model_name, feature_cols, RESULTS_DIR, models)
 
     logging.info("--- Pipeline completado exitosamente ---")
 
